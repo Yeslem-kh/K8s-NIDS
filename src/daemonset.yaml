@@ -1,0 +1,90 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: suricata
+  namespace: net
+  labels:
+    app: suricata
+    app.kubernetes.io/part-of: soc
+spec:
+  selector:
+    matchLabels:
+      app: suricata
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app: suricata
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: 30
+
+      initContainers:
+        - name: suricata-update
+          image: jasonish/suricata:7.0
+          command:
+            [
+              "suricata-update",
+              "--no-test",
+              "--no-reload",
+              "-o",
+              "/var/lib/suricata/rules",
+            ]
+          volumeMounts:
+            - name: rules
+              mountPath: /var/lib/suricata/rules
+
+      containers:
+        - name: suricata
+          image: jasonish/suricata:7.0
+          command:
+            - /bin/sh
+            - -c
+            - rm -f /run/suricata/suricata.pid; exec suricata -c /etc/suricata/suricata.yaml --af-packet --pidfile /run/suricata/suricata.pid -vvv
+          securityContext:
+            capabilities:
+              add: ["NET_ADMIN", "NET_RAW", "SYS_NICE"]
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "3Gi"
+              cpu: "1000m"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/suricata/suricata.yaml
+              subPath: suricata.yaml
+              readOnly: true
+            - name: logs
+              mountPath: /var/log/suricata
+            - name: rules
+              mountPath: /var/lib/suricata/rules
+            - name: run
+              mountPath: /run/suricata
+
+          livenessProbe:
+            exec:
+              command: ["test", "-f", "/run/suricata/suricata.pid"]
+            initialDelaySeconds: 120
+            periodSeconds: 30
+          readinessProbe:
+            exec:
+              command: ["test", "-f", "/var/log/suricata/eve.json"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+
+      volumes:
+        - name: config
+          configMap:
+            name: suricata-config
+        - name: logs
+          hostPath:
+            path: /var/log/suricata
+            type: DirectoryOrCreate
+        - name: rules
+          emptyDir: {}
+        - name: run
+          emptyDir: {}

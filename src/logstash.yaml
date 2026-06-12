@@ -1,0 +1,95 @@
+replicas: 1
+
+image: "docker.elastic.co/logstash/logstash"
+imageTag: "9.4.0"
+imagePullPolicy: "IfNotPresent"
+
+extraEnvs:
+  - name: PIPELINE_ECS_COMPATIBILITY
+    value: "disabled"
+
+logstashPipeline:
+  logstash.conf: |
+    input {
+      beats {
+        port => 5044
+      }
+    }
+    filter {
+        
+          # Parse the Suricata eve.json payload
+          json {
+            source => "message"
+          }
+
+          # get source ip from dictionay file
+          if [src_ip] {
+            translate {
+              source => "[src_ip]"
+              target => "[k8s][src_pod]"
+              dictionary_path => "/shared-data/k8s_ips.json"
+              refresh_interval => 5
+              fallback => "external_or_node"
+              exact => true
+            }
+          }
+
+          # get destination ip from dictionay file
+          if [dest_ip] {
+            translate {
+              source => "[dest_ip]"
+              target => "[k8s][dest_pod]"
+              dictionary_path => "/shared-data/k8s_ips.json"
+              refresh_interval => 5
+              fallback => "external_or_node"
+              exact => true
+            }
+          }
+        
+      }
+
+    output {
+      tcp {
+        host => "wazuh-manager"
+        port => 515
+        codec => json_lines { 
+          ecs_compatibility => "disabled" 
+        }
+      }
+      # Keeping your stdout for debugging
+      stdout { codec => rubydebug { ecs_compatibility => "disabled" } }
+    }
+
+service:
+  ports:
+    - name: beats
+      port: 5044
+      targetPort: 5044
+      protocol: TCP
+
+extraPorts:
+  - name: beats
+    containerPort: 5044
+
+extraVolumeMounts:
+  - name: shared-dict
+    mountPath: /shared-data
+
+extraVolumes:
+  - name: shared-dict
+    emptyDir: {}
+  - name: script-volume
+    configMap:
+      name: k8s-pod-watcher-script
+
+extraContainers:
+  - name: k8s-api-watcher
+    image: python:3.10-alpine
+    command: ["/bin/sh", "-c"]
+    args:
+      - python /scripts/watch_pods.py
+    volumeMounts:
+      - name: shared-dict
+        mountPath: /shared-data
+      - name: script-volume
+        mountPath: /scripts

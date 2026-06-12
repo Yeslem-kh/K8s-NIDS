@@ -1,0 +1,109 @@
+---
+daemonset:
+  enabled: true
+  secretMounts: []
+  extraEnvs:
+    - name: NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+
+  extraVolumes:
+    - name: suricata-logs
+      hostPath:
+        path: /var/log/suricata
+        type: DirectoryOrCreate
+
+  extraVolumeMounts:
+    - name: suricata-logs
+      mountPath: /var/log/suricata
+      readOnly: true
+
+  hostNetworking: false
+  filebeatConfig:
+    filebeat.yml: |
+      filebeat.inputs:
+        - type: filestream
+          id: suricata-filestream
+          paths:
+            - /var/log/suricata/eve.json
+          prospector.scanner.check_interval: 1s
+
+      output.logstash:
+        hosts: ["logstash-logstash.filebeat.svc.cluster.local:5044"]
+
+      setup.template.name: "wazuh-kubernetes"
+      setup.template.pattern: "wazuh-alerts-kubernetes-*"
+      setup.ilm.enabled: false
+
+  maxUnavailable: 1
+  securityContext:
+    runAsUser: 0
+    privileged: false
+  resources:
+    requests:
+      cpu: "100m"
+      memory: "200Mi"
+    limits:
+      cpu: "1000m"
+      memory: "512Mi"
+
+deployment:
+  enabled: false
+
+replicas: 1
+extraContainers: ""
+hostPathRoot: /var/lib
+image: "docker.elastic.co/beats/filebeat"
+imageTag: "9.4.0"
+imagePullPolicy: "IfNotPresent"
+
+livenessProbe:
+  exec:
+    command:
+      - sh
+      - -c
+      - |
+        #!/usr/bin/env bash -e
+        curl --fail 127.0.0.1:5066
+  failureThreshold: 3
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 5
+
+readinessProbe:
+  exec:
+    command:
+      - sh
+      - -c
+      - |
+        #!/usr/bin/env bash -e
+        filebeat test output
+  failureThreshold: 3
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 5
+
+managedServiceAccount: true
+
+clusterRoleRules:
+  - apiGroups: [""]
+    resources:
+      - namespaces
+      - nodes
+      - pods
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups: ["apps"]
+    resources:
+      - replicasets
+    verbs:
+      - get
+      - list
+      - watch
+
+serviceAccount: ""
+terminationGracePeriod: 30
+updateStrategy: RollingUpdate

@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: suricata-traffic-broker-script
+  namespace: net
+data:
+  entrypoint.sh: |
+    #!/bin/sh
+    set -e
+
+    apk add --no-cache iproute2 iproute2-tc grep > /dev/null
+
+    # Create the mirror0 interface
+    ip link show mirror0 >/dev/null 2>&1 || ip link add name mirror0 type dummy
+    ip link set mirror0 up
+
+    mirror_interface() {
+      IFACE=$1
+      echo "Attaching eBPF/TC mirror to $IFACE"
+
+      tc qdisc replace dev $IFACE clsact 2>/dev/null || true
+
+      # Mirror Ingress (Traffic from Pod)
+      tc filter add dev $IFACE ingress u32 match u32 0 0 action mirred egress mirror dev mirror0 || true
+
+      # Mirror Egress (Traffic to Pod)
+      tc filter add dev $IFACE egress u32 match u32 0 0 action mirred egress mirror dev mirror0 || true
+    }
+
+    # Catch existing interfaces on startup
+    for iface in $(ip link show | grep -o 'cali[a-f0-9]*'); do
+      # Check if we already attached clsact
+      tc qdisc show dev $iface | grep -q "clsact" || mirror_interface $iface
+    done
+
+    # Instantly react to new interfaces using kernel events
+    ip monitor link | grep --line-buffered -o 'cali[a-f0-9]*' | while read -r iface; do
+      tc qdisc show dev $iface | grep -q "clsact" || mirror_interface $iface
+    done
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: suricata-traffic-broker
+  namespace: net
+  labels:
+    app: suricata-traffic-broker
+spec:
+  selector:
+    matchLabels:
+      app: suricata-traffic-broker
+  template:
+    metadata:
+      labels:
+        app: suricata-traffic-broker
+    spec:
+      hostNetwork: true
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: traffic-broker
+          image: alpine:3.20.3
+          securityContext:
+            privileged: true
+          command: ["/bin/sh", "/script/entrypoint.sh"]
+          volumeMounts:
+            - name: script-volume
+              mountPath: /script
+      volumes:
+        - name: script-volume
+          configMap:
+            name: suricata-traffic-broker-script
+            defaultMode: 0755

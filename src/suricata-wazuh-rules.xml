@@ -1,0 +1,24 @@
+<group name="suricata, dynamic_severity,">
+      <!-- Tier 1: Critical Threats -->
+      <rule id="252000" level="13">
+        <if_sid>86601</if_sid>
+        <field name="alert.severity" type="pcre2">^1$</field>
+        <description>Suricata Critical: $(alert.signature)</description>
+        <mitre>
+          <id>T1190</id>
+        </mitre>
+      </rule>
+      <!-- Tier 2: Medium Threats (Promoted to Level 7) -->
+      <rule id="252001" level="8">
+        <if_sid>86601</if_sid>
+        <field name="alert.severity" type="pcre2">^2$</field>
+        <description>Suricata Warning: $(alert.signature)</description>
+      </rule>
+      
+      <!-- Tier 4: Pure Noise & Info (Silenced to Level 0) -->
+      <rule id="252002" level="4">
+        <if_sid>86601</if_sid>
+        <field name="alert.severity" type="pcre2">^3$</field>
+        <description>Suricata : $(alert.signature)</description>
+      </rule>
+</group>
